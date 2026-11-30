@@ -420,35 +420,68 @@ class MultiCampusTest extends TestCase
         $this->assertSame('pending', $application->fresh()->status);
     }
 
-    public function test_an_admission_number_already_used_at_another_campus_is_refused(): void
+    private function plainStudent(Campus $campus, string $adm, string $phone, string $email): Student
     {
-        Student::create([
-            'campus_id' => $this->main->id,
-            'admission_number' => 'DUP-1',
-            'full_name' => 'Existing',
-            'email' => 'e@test.com',
-            'gender' => 'male',
-            'department' => 'CS',
-            'semester' => 1,
-            'intake' => 'July 2026',
-            'contact_number' => '08000000009',
-            'emergency_contact' => '08000000008',
-            'address' => 'x',
-            'status' => 'active',
+        return Student::create([
+            'campus_id' => $campus->id, 'admission_number' => $adm, 'full_name' => "S {$campus->code} {$adm}",
+            'email' => $email, 'gender' => 'male', 'department' => 'CS', 'semester' => 1, 'intake' => 'July 2026',
+            'contact_number' => $phone, 'emergency_contact' => '0', 'address' => 'x', 'status' => 'active',
         ]);
+    }
+
+    public function test_the_same_student_id_can_be_used_at_two_campuses(): void
+    {
+        $this->plainStudent($this->main, 'DUP-1', '08000000009', 'e@test.com');
 
         [$hostel, $room, $beds] = $this->makeHostel($this->north, 'N1');
         $application = $this->makeApplication($this->north, 'DUP-1');
 
         $this->asAdmin($this->adminNorth)
             ->post(route('applications.approve-assign', $application), [
-                'hostel_id' => $hostel->id,
-                'room_id' => $room->id,
-                'bed_id' => $beds[0]->id,
+                'hostel_id' => $hostel->id, 'room_id' => $room->id, 'bed_id' => $beds[0]->id,
             ])
-            ->assertSessionHas('error');
+            ->assertSessionHas('success');
 
-        $this->assertSame('pending', $application->fresh()->status);
+        $this->assertSame('approved', $application->fresh()->status);
+        $this->assertSame(2, Student::withoutGlobalScopes()->where('admission_number', 'DUP-1')->count());
+        $mine = Student::withoutGlobalScopes()->where('admission_number', 'DUP-1')->where('campus_id', $this->north->id)->first();
+        $this->assertSame($room->id, $mine->room_id);
+        $this->assertNull(Student::withoutGlobalScopes()->where('admission_number', 'DUP-1')->where('campus_id', $this->main->id)->first()->room_id);
+    }
+
+    public function test_an_application_id_only_has_to_be_unique_within_its_campus(): void
+    {
+        $this->makeApplication($this->main, 'APP-DUP');
+        $this->assertTrue(\Illuminate\Support\Facades\Validator::make(
+            ['student_id' => 'APP-DUP', 'campus_id' => $this->north->id],
+            ['student_id' => [\Illuminate\Validation\Rule::unique('hostel_applications', 'student_id')->where('campus_id', $this->north->id)]]
+        )->passes());
+        $this->assertFalse(\Illuminate\Support\Facades\Validator::make(
+            ['student_id' => 'APP-DUP'],
+            ['student_id' => [\Illuminate\Validation\Rule::unique('hostel_applications', 'student_id')->where('campus_id', $this->main->id)]]
+        )->passes());
+    }
+
+    public function test_students_with_the_same_id_log_in_to_their_own_account_by_phone(): void
+    {
+        $a = $this->plainStudent($this->main, 'SAME-1', '08011111111', 'a@test.com');
+        $b = $this->plainStudent($this->north, 'SAME-1', '08022222222', 'b@test.com');
+
+        $this->post(route('student.login.post'), ['admission_number' => 'SAME-1', 'contact_number' => '08022222222']);
+        $this->assertAuthenticatedAs($b, 'student');
+        $this->assertSame($b->id, auth('student')->user()->id);
+        $this->assertSame($b->id, auth('student')->user()->getAuthIdentifier());
+        $this->assertNotSame($a->id, auth('student')->id());
+    }
+
+    public function test_same_id_and_same_phone_at_two_campuses_asks_to_contact_the_office(): void
+    {
+        $this->plainStudent($this->main, 'SAME-2', '08033333333', 'c@test.com');
+        $this->plainStudent($this->north, 'SAME-2', '08033333333', 'd@test.com');
+
+        $this->post(route('student.login.post'), ['admission_number' => 'SAME-2', 'contact_number' => '08033333333'])
+            ->assertSessionHasErrors('admission_number');
+        $this->assertGuest('student');
     }
 
     // ---------------------------------------------------------------- super admin

@@ -50,24 +50,26 @@ class StudentsAuthController extends Controller
         // Strip to pure digits for comparison
         $inputDigits = preg_replace('/\D/', '', $inputContact);
 
-        // Attempt to find the student - first try exact match, then normalized match
-        $student = Student::where('admission_number', $credentials['admission_number'])
-                          ->where('contact_number', $credentials['contact_number'])
-                          ->first();
+        // Different campuses may use the same ID, so collect every match for ID + phone.
+        $candidates = Student::where('admission_number', $credentials['admission_number'])->get();
+        $matches = $candidates->filter(function ($s) use ($credentials, $inputDigits) {
+            if ($s->contact_number === $credentials['contact_number']) {
+                return true;
+            }
+            $dbDigits = preg_replace('/\D/', '', $s->contact_number);
+            if (preg_match('/^234/', $dbDigits) && strlen($dbDigits) > 10) {
+                $dbDigits = '0' . substr($dbDigits, 3);
+            }
+            return $dbDigits === $inputDigits;
+        })->values();
 
-        // If exact match failed, try normalized digit comparison
-        if (!$student) {
-            $student = Student::where('admission_number', $credentials['admission_number'])
-                ->get()
-                ->first(function ($s) use ($inputDigits) {
-                    $dbDigits = preg_replace('/\D/', '', $s->contact_number);
-                    // Also handle +234 vs 0 prefix in DB value
-                    if (preg_match('/^234/', $dbDigits) && strlen($dbDigits) > 10) {
-                        $dbDigits = '0' . substr($dbDigits, 3);
-                    }
-                    return $dbDigits === $inputDigits;
-                });
+        if ($matches->count() > 1) {
+            return back()->withErrors([
+                'admission_number' => 'We could not sign you in with these details. Please contact the hostel office.',
+            ])->withInput();
         }
+
+        $student = $matches->first();
 
         if ($student) {
             RateLimiter::clear($throttleKey);

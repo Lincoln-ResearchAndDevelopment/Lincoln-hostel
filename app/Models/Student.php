@@ -489,7 +489,7 @@ class Student extends Authenticatable
      */
     public function getAuthIdentifierName()
     {
-        return 'admission_number';
+        return 'id';
     }
 
     /**

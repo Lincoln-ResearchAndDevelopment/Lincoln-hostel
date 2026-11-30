@@ -73,7 +73,8 @@ class HostelApplicationController extends Controller
             
             // Student Information
             'full_name' => 'required|string|max:255',
-            'student_id' => 'required|string|max:255|unique:hostel_applications,student_id',
+            'student_id' => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::unique('hostel_applications', 'student_id')
+                ->where('campus_id', $request->input('campus_id'))],
             'intake' => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::exists('intakes', 'name')
                 ->where('campus_id', $request->input('campus_id'))->where('is_active', true)],
             'program' => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::exists('programs', 'name')
@@ -569,14 +570,11 @@ class HostelApplicationController extends Controller
             }
 
             // 1. Find or Create Student & User
-            // Admission numbers are unique across all campuses, so look across campuses
-            // and refuse if the number already belongs to a student of another campus.
-            $student = Student::withoutGlobalScopes()->where('admission_number', $application->student_id)->first();
-
-            if ($student && (int) $student->campus_id !== (int) $campusId) {
-                DB::rollBack();
-                return back()->with('error', 'This admission number is already registered to a student at another campus.');
-            }
+            // Student IDs are unique within a campus, so another campus may reuse the same number.
+            $student = Student::withoutGlobalScopes()
+                ->where('campus_id', $campusId)
+                ->where('admission_number', $application->student_id)
+                ->first();
 
             if (!$student) {
                 // Check if user exists with this email

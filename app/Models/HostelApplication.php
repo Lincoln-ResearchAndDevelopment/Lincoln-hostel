@@ -175,7 +175,8 @@ class HostelApplication extends Model
      */
     public function student()
     {
-        return $this->hasOne(Student::class, 'admission_number', 'student_id');
+        return $this->hasOne(Student::class, 'admission_number', 'student_id')
+            ->where('students.campus_id', $this->campus_id);
     }
 
     /**

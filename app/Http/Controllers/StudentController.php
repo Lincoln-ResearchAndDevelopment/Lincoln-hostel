@@ -82,7 +82,8 @@ class StudentController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'admission_number' => 'required|string|unique:students|max:50',
+            'admission_number' => ['required', 'string', 'max:50', \Illuminate\Validation\Rule::unique('students', 'admission_number')
+                ->where('campus_id', CampusContext::currentCampusId())],
             'full_name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email|max:255',
             'gender' => 'required|string|max:255',
@@ -196,7 +197,8 @@ class StudentController extends Controller
     public function update(Request $request, Student $student)
     {
         $validated = $request->validate([
-            'admission_number' => 'required|string|max:50|unique:students,admission_number,' . $student->id,
+            'admission_number' => ['required', 'string', 'max:50', \Illuminate\Validation\Rule::unique('students', 'admission_number')
+                ->where('campus_id', $student->campus_id)->ignore($student->id)],
             'full_name' => 'required|string|max:255',
             'gender' => 'required|string|max:255',
             'program' => 'required|string|max:255',
