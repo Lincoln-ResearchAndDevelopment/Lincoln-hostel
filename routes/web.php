@@ -106,6 +106,15 @@ Route::middleware(['admin'])->group(function () {
     // AJAX Routes for dynamic bed loading
     Route::get('/students/beds/available', [StudentController::class, 'getAvailableBeds'])->name('students.beds.available');
 
+    Route::prefix('semester-rollover')->name('rollover.')->group(function () {
+        $c = \App\Http\Controllers\Admin\RoomRolloverController::class;
+        Route::get('/', [$c, 'index'])->name('index');
+        Route::post('/unassign', [$c, 'unassign'])->name('unassign');
+        Route::get('/students', [$c, 'students'])->name('students');
+        Route::post('/students/{student}/assign', [$c, 'assign'])->name('assign');
+        Route::get('/history', [$c, 'history'])->name('history');
+    });
+
     Route::get('/semester-payments', [\App\Http\Controllers\Admin\SemesterPaymentController::class, 'index'])->name('semester-payments.index');
     Route::post('/semester-payments/{semesterPayment}/approve', [\App\Http\Controllers\Admin\SemesterPaymentController::class, 'approve'])->name('semester-payments.approve');
     Route::post('/semester-payments/{semesterPayment}/reject', [\App\Http\Controllers\Admin\SemesterPaymentController::class, 'reject'])->name('semester-payments.reject');

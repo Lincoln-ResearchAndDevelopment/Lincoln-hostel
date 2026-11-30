@@ -1175,4 +1175,118 @@ class MultiCampusTest extends TestCase
         // Running it again changes nothing.
         $this->artisan('hostel:repair-beds', ['--apply' => true])->expectsOutputToContain('Total beds created: 0')->assertSuccessful();
     }
+
+    // ---------------------------------------------------------------- semester rollover
+
+    private function seatedStudent(Campus $campus, string $adm, Room $room, Bed $bed, string $gender = 'male'): Student
+    {
+        $student = Student::create([
+            'campus_id' => $campus->id,
+            'admission_number' => $adm,
+            'full_name' => "Stu {$adm}",
+            'gender' => $gender,
+            'program' => 'Law', 'department' => '', 'intake' => 'Sep', 'emergency_contact' => '0', 'address' => 'x',
+            'semester' => 1,
+            'contact_number' => '0800' . $adm,
+            'room_id' => $room->id,
+            'bed_id' => $bed->id,
+        ]);
+        $bed->update(['is_occupied' => true, 'student_id' => $student->id]);
+        $room->increment('occupied');
+        return $student;
+    }
+
+    public function test_unassigning_rooms_empties_them_keeps_students_and_records_history(): void
+    {
+        [$hostel, $room, $beds] = $this->makeHostel($this->north, 'R1', 'male', 2);
+        $s1 = $this->seatedStudent($this->north, 'R1', $room, $beds[0]);
+        $s2 = $this->seatedStudent($this->north, 'R2', $room, $beds[1]);
+        $room->update(['status' => 'full']);
+
+        // Step one only shows the counts.
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.unassign'), ['mode' => 'selected', 'room_ids' => [$room->id]])
+            ->assertOk()->assertSee('2')->assertSee('will lose their room');
+        $this->assertSame($room->id, $s1->fresh()->room_id);
+
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.unassign'), ['mode' => 'selected', 'room_ids' => [$room->id], 'confirm' => 1])
+            ->assertRedirect(route('rollover.students'));
+
+        $this->assertNull($s1->fresh()->room_id);
+        $this->assertNull($s2->fresh()->bed_id);
+        $this->assertSame(2, Student::withoutGlobalScopes()->whereNull('room_id')->count());
+        $this->assertSame(0, $room->fresh()->occupied);
+        $this->assertSame('available', $room->fresh()->status);
+        $this->assertSame(0, Bed::withoutGlobalScopes()->where('is_occupied', true)->count());
+        $this->assertSame(2, \App\Models\RoomAssignmentHistory::withoutGlobalScopes()->where('action', 'unassigned')->count());
+    }
+
+    public function test_students_with_a_room_but_no_bed_are_unassigned_too(): void
+    {
+        [$hostel, $room] = $this->makeHostel($this->north, 'R3', 'male', 2);
+        $student = Student::create([
+            'campus_id' => $this->north->id, 'admission_number' => 'NB1', 'full_name' => 'No Bed',
+            'gender' => 'male', 'program' => 'Law', 'department' => '', 'intake' => 'Sep', 'emergency_contact' => '0', 'address' => 'x', 'semester' => 1, 'contact_number' => '0801', 'room_id' => $room->id,
+        ]);
+        $room->update(['occupied' => 1]);
+
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.unassign'), ['mode' => 'all', 'confirm' => 1, 'room_ids' => [$room->id]])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($student->fresh()->room_id);
+        $this->assertSame(0, $room->fresh()->occupied);
+    }
+
+    public function test_unassign_by_hostel_and_all_only_touch_the_admins_own_campus(): void
+    {
+        [$h1, $r1, $b1] = $this->makeHostel($this->north, 'R4', 'male', 2);
+        [$h2, $r2, $b2] = $this->makeHostel($this->main, 'R5', 'male', 2);
+        $mine = $this->seatedStudent($this->north, 'C1', $r1, $b1[0]);
+        $other = $this->seatedStudent($this->main, 'C2', $r2, $b2[0]);
+
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.unassign'), ['mode' => 'all', 'confirm' => 1])
+            ->assertRedirect();
+
+        $this->assertNull($mine->fresh()->room_id);
+        $this->assertSame($r2->id, Student::withoutGlobalScopes()->find($other->id)->room_id);
+    }
+
+    public function test_unassigned_students_can_be_given_a_new_room_and_it_is_recorded(): void
+    {
+        [$hostel, $room, $beds] = $this->makeHostel($this->north, 'R6', 'male', 2);
+        $student = $this->seatedStudent($this->north, 'D1', $room, $beds[0]);
+        $this->asAdmin($this->adminNorth)->post(route('rollover.unassign'), ['mode' => 'selected', 'room_ids' => [$room->id], 'confirm' => 1]);
+
+        $this->asAdmin($this->adminNorth)->get(route('rollover.students'))
+            ->assertOk()->assertSee('Stu D1');
+
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.assign', $student), ['room_id' => $room->id])
+            ->assertSessionHas('success');
+
+        $student->refresh();
+        $this->assertSame($room->id, $student->room_id);
+        $this->assertNotNull($student->bed_id);
+        $this->assertSame(1, $room->fresh()->occupied);
+        $this->assertSame(1, \App\Models\RoomAssignmentHistory::withoutGlobalScopes()->where('action', 'assigned')->count());
+        $this->asAdmin($this->adminNorth)->get(route('rollover.history'))->assertOk()->assertSee('Assigned');
+    }
+
+    public function test_a_full_room_cannot_be_assigned_to_a_waiting_student(): void
+    {
+        [$hostel, $room, $beds] = $this->makeHostel($this->north, 'R7', 'male', 1);
+        $this->seatedStudent($this->north, 'E1', $room, $beds[0]);
+        $waiting = Student::create([
+            'campus_id' => $this->north->id, 'admission_number' => 'E2', 'full_name' => 'Waiting',
+            'gender' => 'male', 'program' => 'Law', 'department' => '', 'intake' => 'Sep', 'emergency_contact' => '0', 'address' => 'x', 'semester' => 1, 'contact_number' => '0802',
+        ]);
+
+        $this->asAdmin($this->adminNorth)
+            ->post(route('rollover.assign', $waiting), ['room_id' => $room->id])
+            ->assertSessionHas('error');
+        $this->assertNull($waiting->fresh()->room_id);
+    }
 }

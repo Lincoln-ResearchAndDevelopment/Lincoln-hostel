@@ -377,6 +377,9 @@
                 <a class="nav-link {{ request()->routeIs('students.*') ? 'active' : '' }}" href="{{ route('students.index') }}">
                     <i class="fas fa-user-graduate"></i><span>All Students</span>
                 </a>
+                <a class="nav-link {{ request()->routeIs('rollover.*') ? 'active' : '' }}" href="{{ route('rollover.index') }}">
+                    <i class="fas fa-sync-alt"></i><span>Semester Rollover</span>
+                </a>
                 <a class="nav-link {{ request()->routeIs('applications.*') ? 'active' : '' }}" href="{{ route('applications.index') }}">
                     <i class="fas fa-file-alt"></i><span>Applications</span>
                     @php $pendingApps = \App\Models\HostelApplication::where('status', 'pending')->count(); @endphp

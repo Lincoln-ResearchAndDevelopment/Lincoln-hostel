@@ -11,9 +11,14 @@
                     <div>
                         <h5 class="mb-0"><i class="fas fa-door-open me-2"></i>Rooms Management</h5>
                     </div>
-                    <a href="{{ route('rooms.create') }}" class="btn btn-primary">
-                        <i class="fas fa-plus me-1"></i>Add New Room
-                    </a>
+                    <div class="d-flex gap-2">
+                        <a href="{{ route('rollover.index') }}" class="btn btn-outline-warning">
+                            <i class="fas fa-sync-alt me-1"></i>Semester Rollover
+                        </a>
+                        <a href="{{ route('rooms.create') }}" class="btn btn-primary">
+                            <i class="fas fa-plus me-1"></i>Add New Room
+                        </a>
+                    </div>
                 </div>
 
                 <div class="card-body">
@@ -141,6 +146,16 @@
                                                 <a href="{{ route('rooms.edit', $room) }}" class="btn btn-sm btn-outline-warning" title="Edit room">
                                                     <i class="fas fa-edit"></i>
                                                 </a>
+                                                @if($room->occupied > 0)
+                                                    <form method="POST" action="{{ route('rollover.unassign') }}" class="d-inline">
+                                                        @csrf
+                                                        <input type="hidden" name="mode" value="selected">
+                                                        <input type="hidden" name="room_ids[]" value="{{ $room->id }}">
+                                                        <button type="submit" class="btn btn-sm btn-outline-secondary" title="Unassign all students">
+                                                            <i class="fas fa-user-minus"></i>
+                                                        </button>
+                                                    </form>
+                                                @endif
                                                 @if($room->occupied == 0)
                                                     <button type="button" class="btn btn-sm btn-outline-danger" 
                                                             onclick="deleteRoom({{ $room->id }})" title="Delete room">
